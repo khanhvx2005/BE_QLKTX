@@ -16,5 +16,6 @@ router.get('/:id', respond((req) => service.getById(req.params.id)));
 router.post('/', respond((req) => service.create(req.body)));
 router.put('/:id', respond((req) => service.update(req.params.id, req.body)));
 router.patch('/:id/deactivate', respond((req) => service.deactivate(req.params.id)));
+router.patch('/:id/activate', respond((req) => service.activate(req.params.id)));
 
 module.exports = router;

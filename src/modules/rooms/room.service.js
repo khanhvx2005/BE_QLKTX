@@ -1,5 +1,5 @@
 /**
- * Tòa nhà 3 Cơ sở & Phòng KTX theo bảng giá HaUI 2026–2027 (quản lý gọn tới cấp Phòng).
+ * Tòa nhà KTX Cơ sở 1 (A14, A15) & Phòng ở theo bảng giá HaUI 2026–2027 (quản lý gọn tới cấp Phòng).
  */
 
 const Building = require('./building.model');
@@ -135,7 +135,7 @@ async function updateBuilding(id, body = {}) {
   if (!b) fail(404, 'NOT_FOUND', 'Không tìm thấy tòa nhà');
   if (body.name !== undefined && !String(body.name).trim()) fieldErrors([{ field: 'name', message: 'Nhập tên tòa nhà' }]);
   if (body.campus !== undefined && !CAMPUSES.includes(body.campus)) {
-    fieldErrors([{ field: 'campus', message: 'Cơ sở không hợp lệ (cs1, cs2, cs3)' }]);
+    fieldErrors([{ field: 'campus', message: 'Cơ sở không hợp lệ (hiện quản lý Cơ sở 1)' }]);
   }
   const rooms = await Room.find({ buildingId: b._id }).select('_id buildingId capacity occupiedCount status').lean();
   if (body.isActive === false && b.isActive) {
@@ -292,15 +292,34 @@ async function updateRoom(id, body = {}) {
 
   const capacity = Number(body.capacity ?? r.capacity);
   const nextGender = body.gender !== undefined ? (body.gender || null) : r.gender;
+  const nextTier = body.roomTier !== undefined ? body.roomTier : r.roomTier;
+  const nextPrice = body.pricePerMonth !== undefined ? Number(body.pricePerMonth) : r.pricePerMonth;
+  const nextDeposit = body.depositAmount !== undefined ? Number(body.depositAmount) : r.depositAmount;
   const genderChanged = body.gender !== undefined && nextGender !== r.gender;
-  if (r.occupiedCount > 0 && genderChanged) {
+  const hasHolding =
+    r.occupiedCount > 0 ||
+    Boolean(await Contract.exists({ roomId: r._id, status: { $in: ['pending', 'pending_payment', 'active'] } }));
+
+  if (hasHolding && genderChanged) {
     fail(422, 'ROOM_HAS_OCCUPANTS', 'Phòng đang có sinh viên ở hoặc giữ chỗ, không thể đổi giới tính');
+  }
+  if (hasHolding) {
+    const lockedErrors = [];
+    if (nextTier !== r.roomTier) lockedErrors.push({ field: 'roomTier', message: 'Không đổi được hạng phòng khi phòng đang có người ở/giữ chỗ' });
+    if (capacity !== r.capacity) lockedErrors.push({ field: 'capacity', message: 'Không đổi được sức chứa khi phòng đang có người ở/giữ chỗ' });
+    if (nextPrice !== r.pricePerMonth) lockedErrors.push({ field: 'pricePerMonth', message: 'Không đổi được đơn giá thuê khi phòng đang có người ở/giữ chỗ' });
+    if (nextDeposit !== r.depositAmount) lockedErrors.push({ field: 'depositAmount', message: 'Không đổi được tiền cọc khi phòng đang có người ở/giữ chỗ' });
+    if (lockedErrors.length) {
+      fail(
+        422,
+        'ROOM_CONFIG_LOCKED_WHILE_OCCUPIED',
+        `Phòng đang có ${r.occupiedCount || 1} sinh viên ở/giữ chỗ, không thể đổi hạng phòng, sức chứa, đơn giá thuê hoặc tiền cọc`,
+        { errors: lockedErrors }
+      );
+    }
   }
   if (capacity < r.occupiedCount) {
     fail(422, 'CAPACITY_BELOW_OCCUPIED', `Phòng đang có ${r.occupiedCount} người ở/giữ chỗ, không thể giảm sức chứa xuống ${capacity}`);
-  }
-  if (genderChanged && (await Contract.exists({ roomId: r._id, status: { $in: ['pending', 'pending_payment'] } }))) {
-    fail(422, 'ROOM_HAS_PENDING_APPLICATIONS', 'Phòng đang có đơn chờ xử lý, không đổi được giới tính');
   }
   const roomNumber = body.roomNumber !== undefined ? String(body.roomNumber).trim() : r.roomNumber;
   if (roomNumber !== r.roomNumber) await assertRoomNumberFree(r.buildingId, roomNumber, r._id);

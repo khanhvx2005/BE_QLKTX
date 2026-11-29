@@ -1,6 +1,6 @@
 /**
- * Tài khoản đăng nhập (admin, staff, student) — API.md §2.
- * Tài khoản sinh viên chỉ sinh ra khi duyệt đơn (FR-02): đăng nhập bằng email hoặc MSSV (`studentCode`, FR-01).
+ * Tài khoản đăng nhập (admin, manager, staff, student) — API.md §2.
+ * Tài khoản sinh viên chỉ sinh ra khi đăng ký KTX (FR-02): đăng nhập bằng email hoặc MSSV (`studentCode`, FR-01).
  */
 
 const mongoose = require('mongoose');
@@ -19,6 +19,8 @@ const userSchema = new mongoose.Schema(
     studentCode: { type: String, default: null, trim: true },
     isActive: { type: Boolean, default: true },
     mustChangePassword: { type: Boolean, default: false },
+    /** Tăng khi đăng xuất / đổi mật khẩu / đặt lại mật khẩu / khóa tài khoản để thu hồi mọi JWT cũ */
+    tokenVersion: { type: Number, default: 0 },
     lastLoginAt: { type: Date, default: null },
   },
   { timestamps: true, toJSON }

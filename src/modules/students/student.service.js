@@ -1,5 +1,5 @@
 /**
- * Hồ sơ sinh viên — API.md §3. Thêm hồ sơ KHÔNG tự tạo tài khoản (tài khoản sinh ra khi duyệt đơn).
+ * Hồ sơ sinh viên — API.md §3. Hồ sơ nhập trước từ Phòng Đào tạo KHÔNG tự tạo tài khoản (tài khoản cấp khi SV đăng ký KTX).
  */
 
 const Student = require('./student.model');
@@ -104,8 +104,8 @@ async function update(id, body = {}) {
     next.gender !== s.gender &&
     (await Contract.exists({ studentId: s._id, status: { $in: ['pending', 'pending_payment', 'active'] } }))
   ) {
-    fail(422, 'GENDER_CHANGE_NOT_ALLOWED', 'Sinh viên đang có đơn chờ duyệt, chờ đóng phí hoặc đang ở, không đổi được giới tính', {
-      errors: [{ field: 'gender', message: 'Không đổi được giới tính khi còn đơn hoặc hợp đồng hiệu lực' }],
+    fail(422, 'GENDER_CHANGE_NOT_ALLOWED', 'Sinh viên đang có hợp đồng giữ chỗ hoặc đang ở KTX, không đổi được giới tính', {
+      errors: [{ field: 'gender', message: 'Không đổi được giới tính khi còn hợp đồng giữ chỗ hoặc đang hiệu lực' }],
     });
   }
   if (
@@ -153,15 +153,25 @@ async function importMany({ rows } = {}) {
 async function deactivate(id) {
   const s = await findStudent(id);
   if (await Contract.exists({ studentId: s._id, status: { $in: ['pending', 'pending_payment', 'active'] } })) {
-    fail(422, 'STUDENT_HAS_ACTIVE_CONTRACT', 'Sinh viên đang có hợp đồng hoặc đơn đăng ký đang xử lý, không thể vô hiệu hóa');
+    fail(422, 'STUDENT_HAS_ACTIVE_CONTRACT', 'Sinh viên đang có hợp đồng hiệu lực hoặc đang giữ chỗ, không thể vô hiệu hóa');
   }
   if (await Contract.exists({ studentId: s._id, status: 'terminated', isDepositRefunded: false, depositAmount: { $gt: 0 } })) {
     fail(422, 'STUDENT_HAS_UNREFUNDED_DEPOSIT', 'Sinh viên còn tiền đặt cọc chưa quyết toán hoàn trả, vui lòng hoàn cọc trước khi vô hiệu hóa');
   }
   if (((await debtsOf([s._id])).get(idOf(s)) ?? 0) > 0) fail(422, 'STUDENT_HAS_DEBT', 'Sinh viên còn công nợ chưa thanh toán');
   await Student.updateOne({ _id: s._id }, { $set: { status: 'inactive' } });
-  await User.updateOne({ studentId: s._id }, { $set: { isActive: false } });
+  await User.updateOne({ studentId: s._id }, { $set: { isActive: false }, $inc: { tokenVersion: 1 } });
   return { data: await listItem(await Student.findById(s._id).lean()), message: 'Đã vô hiệu hóa hồ sơ và khóa tài khoản đăng nhập của sinh viên' };
 }
 
-module.exports = { list, getById, create, update, importMany, deactivate };
+async function activate(id) {
+  const s = await findStudent(id);
+  if (s.status === 'active') {
+    fail(422, 'STUDENT_ALREADY_ACTIVE', 'Hồ sơ sinh viên này đang ở trạng thái hoạt động');
+  }
+  await Student.updateOne({ _id: s._id }, { $set: { status: 'active' } });
+  await User.updateOne({ studentId: s._id }, { $set: { isActive: true } });
+  return { data: await listItem(await Student.findById(s._id).lean()), message: 'Đã kích hoạt lại hồ sơ và mở khóa tài khoản đăng nhập của sinh viên' };
+}
+
+module.exports = { list, getById, create, update, importMany, deactivate, activate };

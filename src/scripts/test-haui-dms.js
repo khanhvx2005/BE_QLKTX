@@ -390,6 +390,111 @@ async function run() {
     assert.ok(curMonthRev && curMonthRev.roomRevenue > 0, 'Doanh thu tháng hiện tại phải ghi nhận phần tiền phòng từ hóa đơn gộp initial_payment');
     ok('Dashboard Cơ sở 1 + Doanh thu chỉ Manager (tách chính xác tiền cọc khỏi hóa đơn gộp 1A)');
 
+    // ---------------------------------------------------------------- 11. Kiểm thử Đợt 2 (Activate SV, Sync Email, Khóa sửa phòng đang có người, Trùng đợt, JWT tokenVersion)
+    // 11.1 Chặn Admin mở khóa User khi Student đang inactive; kích hoạt lại ở Student tự mở khóa User
+    const app2UserRow = (await call(`/users?search=${YEAR}609001`, { token: admin })).data.items[0];
+    assert.ok(app2UserRow, 'Phải tìm thấy tài khoản User của app2');
+    assert.equal(
+      (await call(`/users/${app2UserRow.id}/status`, { method: 'PATCH', token: admin, body: { isActive: true } })).code,
+      'STUDENT_INACTIVE',
+      'Không được mở khóa User khi hồ sơ Student đang inactive'
+    );
+    const reactivated = await call(`/students/${app2StId}/activate`, { method: 'PATCH', token: staff });
+    assert.equal(reactivated.status, 200);
+    assert.equal(reactivated.data.status, 'active');
+
+    // 11.2 Admin đổi email User sinh viên -> đồng bộ ngược sang Student.email
+    const syncedEmail = `app2.synced.${YEAR}@haui.edu.vn`;
+    assert.equal(
+      (await call(`/users/${app2UserRow.id}`, { method: 'PUT', token: admin, body: { email: syncedEmail } })).status,
+      200
+    );
+    const stAfterEmail = (await call(`/students/${app2StId}`, { token: staff })).data;
+    assert.equal(stAfterEmail.email, syncedEmail, 'Đổi email ở /api/users phải đồng bộ sang Student.email');
+
+    // 11.3 2A: Khóa sửa roomTier / capacity / pricePerMonth / depositAmount khi phòng đang có người ở
+    const occupiedRoom = (await call('/rooms?campus=cs1&search=A14-101', { token: manager })).data.items[0];
+    assert.ok(occupiedRoom && occupiedRoom.occupied > 0, 'A14-101 phải đang có người ở');
+    assert.equal(
+      (await call(`/rooms/${occupiedRoom.id}`, { method: 'PUT', token: manager, body: { pricePerMonth: occupiedRoom.pricePerMonth + 50000 } })).code,
+      'ROOM_CONFIG_LOCKED_WHILE_OCCUPIED',
+      '2A: không được đổi đơn giá phòng đang có người ở'
+    );
+    assert.equal(
+      (await call(`/rooms/${occupiedRoom.id}`, { method: 'PUT', token: manager, body: { roomTier: 'standard' } })).code,
+      'ROOM_CONFIG_LOCKED_WHILE_OCCUPIED',
+      '2A: không được đổi hạng phòng đang có người ở'
+    );
+    assert.equal(
+      (await call(`/rooms/${occupiedRoom.id}`, { method: 'PUT', token: manager, body: { hasWaterHeater: true } })).status,
+      200,
+      'Vẫn cho cập nhật tiện ích của phòng đang có người ở'
+    );
+
+    // 11.4 Chặn khoa trùng allowedFaculties/excludedFaculties và chặn mở 2 đợt trùng đối tượng/khung ngày
+    assert.equal(
+      (await call('/periods', {
+        method: 'POST',
+        token: manager,
+        body: {
+          code: `DOT-${YEAR}-BADFAC`,
+          name: 'Đợt test trùng khoa',
+          academicYearStart: YEAR,
+          campus: 'cs1',
+          targetCohort: 'returning',
+          allowedFaculties: ['Công nghệ thông tin'],
+          excludedFaculties: ['Công nghệ thông tin'],
+          allowedTerms: ['6_months'],
+          startDate: `${YEAR}-01-01`,
+          endDate: `${YEAR}-12-31`,
+          status: 'upcoming',
+        },
+      })).status,
+      400,
+      'Không được đặt cùng 1 khoa vào cả allowedFaculties và excludedFaculties'
+    );
+    assert.equal(
+      (await call('/periods', {
+        method: 'POST',
+        token: manager,
+        body: {
+          code: `DOT-${YEAR}-OVERLAP`,
+          name: 'Đợt test chồng ngày',
+          academicYearStart: YEAR,
+          campus: 'cs1',
+          targetCohort: 'returning',
+          allowedTerms: ['6_months'],
+          startDate: today(),
+          endDate: today(),
+          status: 'open',
+        },
+      })).code,
+      'PERIOD_OVERLAP',
+      'Không được mở 2 đợt trùng đối tượng và chồng khung ngày trên cùng CS1'
+    );
+
+    // 11.5 3A: Thu hồi JWT bằng tokenVersion khi đổi mật khẩu, đăng xuất và đặt lại mật khẩu
+    const tokA = await login(`${YEAR}609001`, `${YEAR}609001`, 'student');
+    const tokB = await login(`${YEAR}609001`, `${YEAR}609001`, 'student');
+    const changed = await call('/auth/change-password', {
+      method: 'PATCH',
+      token: tokA,
+      body: { oldPassword: `${YEAR}609001`, newPassword: 'NewPass@2026' },
+    });
+    assert.equal(changed.status, 200);
+    const tokC = changed.data?.token;
+    assert.ok(tokC, 'Đổi mật khẩu phải trả về JWT mới cho thiết bị hiện tại');
+    assert.equal((await call('/auth/me', { token: tokB })).code, 'TOKEN_REVOKED', 'Token cũ ở thiết bị khác phải bị thu hồi ngay sau khi đổi mật khẩu');
+    assert.equal((await call('/auth/me', { token: tokC })).status, 200, 'Token xoay vòng mới phải gọi được /auth/me bình thường');
+
+    assert.equal((await call('/auth/logout', { method: 'POST', token: tokC })).status, 200);
+    assert.equal((await call('/auth/me', { token: tokC })).code, 'TOKEN_REVOKED', 'Token đã đăng xuất phải bị thu hồi ngay');
+
+    const tokD = await login(`${YEAR}609001`, 'NewPass@2026', 'student');
+    assert.equal((await call(`/users/${app2UserRow.id}/reset-password`, { method: 'POST', token: admin })).status, 200);
+    assert.equal((await call('/auth/me', { token: tokD })).code, 'TOKEN_REVOKED', 'Token đang đăng nhập phải bị thu hồi ngay khi Admin đặt lại mật khẩu');
+    ok('Đợt 2: kích hoạt lại SV + đồng bộ email 2 chiều + khóa sửa phòng đang ở (2A) + chặn trùng đợt + thu hồi JWT tokenVersion (3A)');
+
     console.log(`\n🎉 Toàn bộ ${passed} nhóm kiểm thử HaUI - DMS (Cơ sở 1 · Auto-Approve · VietQR Sandbox) ĐẠT 100%!`);
   } finally {
     server.close();

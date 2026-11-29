@@ -1,6 +1,6 @@
 /**
  * Xác thực — `docs/API.md` (repo FE) §2.
- * Đăng nhập bằng email HOẶC MSSV (FR-01). Không có đăng ký tự do (FR-02): tài khoản SV sinh ra khi duyệt đơn.
+ * Đăng nhập bằng email HOẶC MSSV (FR-01). Không có đăng ký tự do (FR-02): tài khoản SV sinh ra khi đăng ký KTX.
  */
 
 const User = require('./user.model');
@@ -52,9 +52,18 @@ async function login({ identifier, password, portal } = {}) {
   await user.save();
   const payload = userPayload(user);
   return {
-    data: { token: generateToken({ id: payload.id, role: payload.role }), expiresIn: 7 * 24 * 60 * 60, user: payload },
+    data: {
+      token: generateToken({ id: payload.id, role: payload.role, tv: user.tokenVersion ?? 0 }),
+      expiresIn: 7 * 24 * 60 * 60,
+      user: payload,
+    },
     message: 'Đăng nhập thành công',
   };
+}
+
+async function logout(userId) {
+  await User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
+  return { data: null, message: 'Đã đăng xuất' };
 }
 
 async function me(userId) {
@@ -93,8 +102,17 @@ async function changePassword(userId, body = {}) {
   }
   user.passwordHash = await User.hashPassword(String(newPassword));
   user.mustChangePassword = false;
+  user.tokenVersion = (user.tokenVersion ?? 0) + 1;
   await user.save();
-  return { data: null, message: 'Đổi mật khẩu thành công' };
+  const payload = userPayload(user);
+  return {
+    data: {
+      token: generateToken({ id: payload.id, role: payload.role, tv: user.tokenVersion }),
+      expiresIn: 7 * 24 * 60 * 60,
+      user: payload,
+    },
+    message: 'Đổi mật khẩu thành công',
+  };
 }
 
-module.exports = { login, me, changePassword, passwordErrors };
+module.exports = { login, logout, me, changePassword, passwordErrors };

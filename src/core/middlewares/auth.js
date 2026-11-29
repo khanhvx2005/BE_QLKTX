@@ -1,6 +1,6 @@
 /**
- * Middleware xác thực JWT và phân quyền RBAC 3 vai trò (admin, staff, student).
- * Sử dụng 1 JWT hạn 7 ngày, kiểm tra trạng thái khóa tài khoản và cờ bắt buộc đổi mật khẩu lần đầu.
+ * Middleware xác thực JWT và phân quyền RBAC 4 vai trò (admin, manager, staff, student).
+ * Sử dụng JWT hạn 7 ngày kết hợp `tokenVersion` thu hồi ngay khi đăng xuất / đổi mật khẩu / đặt lại mật khẩu / khóa tài khoản.
  */
 
 const ApiError = require('../errors/api-error');
@@ -33,9 +33,15 @@ const authenticate = asyncHandler(async (req, res, next) => {
   }
 
   const userId = payload.userId || payload.id;
-  const user = await User.findById(userId).select('isActive role studentId mustChangePassword fullName email');
+  const user = await User.findById(userId).select('isActive role studentId mustChangePassword fullName email tokenVersion');
   if (!user) {
     throw new ApiError(401, 'UNAUTHORIZED', 'Tài khoản không tồn tại trên hệ thống');
+  }
+
+  const tokenTv = Number(payload.tv ?? 0);
+  const currentTv = Number(user.tokenVersion ?? 0);
+  if (tokenTv !== currentTv) {
+    throw new ApiError(401, 'TOKEN_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại');
   }
 
   if (user.isActive === false) {

@@ -1,6 +1,6 @@
 /**
  * Quản lý tài khoản hệ thống — 4 vai trò chuẩn HaUI (`admin`, `manager`, `staff`, `student`).
- * Tài khoản sinh viên chỉ sinh tự động khi duyệt đơn KTX (FR-02).
+ * Tài khoản sinh viên chỉ sinh tự động khi đăng ký KTX (FR-02).
  */
 
 const crypto = require('crypto');
@@ -115,10 +115,14 @@ async function update(id, body = {}, actor) {
     fail(422, 'LAST_ACTIVE_ADMIN', 'Không thể đổi vai trò của quản trị viên cuối cùng đang hoạt động');
   }
   await assertEmailFree(email, u._id);
+  const emailChanged = email !== u.email;
   u.email = email;
   u.role = role;
   if (u.role !== 'student' && body.fullName !== undefined) u.fullName = String(body.fullName).trim();
   await u.save();
+  if (emailChanged && u.role === 'student' && u.studentId) {
+    await Student.updateOne({ _id: u.studentId }, { $set: { email } });
+  }
   return { data: await viewOf(u), message: 'Cập nhật tài khoản thành công' };
 }
 
@@ -129,7 +133,18 @@ async function setStatus(id, { isActive } = {}, actor) {
   if (!isActive && u.role === 'admin' && u.isActive && (await activeAdminCount()) === 1) {
     fail(422, 'LAST_ACTIVE_ADMIN', 'Không thể khóa quản trị viên cuối cùng đang hoạt động');
   }
+  if (isActive && u.role === 'student' && u.studentId) {
+    const st = await Student.findById(u.studentId).select('status').lean();
+    if (st && st.status === 'inactive') {
+      fail(
+        422,
+        'STUDENT_INACTIVE',
+        'Hồ sơ sinh viên đang bị vô hiệu hóa — vui lòng kích hoạt lại ở mục Quản lý sinh viên trước khi mở khóa tài khoản'
+      );
+    }
+  }
   u.isActive = isActive;
+  if (!isActive) u.tokenVersion = (u.tokenVersion ?? 0) + 1;
   await u.save();
   return { data: await viewOf(u), message: isActive ? 'Đã mở khóa tài khoản' : 'Đã khóa tài khoản' };
 }
@@ -143,6 +158,7 @@ async function resetPassword(id, actor) {
   const temporaryPassword = genTempPassword();
   u.passwordHash = await User.hashPassword(temporaryPassword);
   u.mustChangePassword = true;
+  u.tokenVersion = (u.tokenVersion ?? 0) + 1;
   await u.save();
   return { data: { temporaryPassword, mustChangePassword: true }, message: 'Đã đặt lại mật khẩu' };
 }

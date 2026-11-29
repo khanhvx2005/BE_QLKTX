@@ -1,5 +1,5 @@
 /**
- * Tòa nhà KTX gắn 3 Cơ sở ĐH Công nghiệp Hà Nội (A14-A15, B12-B14, C15-C17).
+ * Tòa nhà KTX Cơ sở 1 ĐH Công nghiệp Hà Nội (A14, A15).
  * EDIT_DOCS_DATA_SCHEMA.md §3.3, API.md §4.
  */
 
@@ -12,7 +12,7 @@ const buildingSchema = new mongoose.Schema(
     campus: {
       type: String,
       enum: CAMPUSES,
-      required: [true, 'Cơ sở trực thuộc là bắt buộc (cs1, cs2 hoặc cs3)'],
+      required: [true, 'Cơ sở trực thuộc là bắt buộc (hiện quản lý Cơ sở 1)'],
     },
     code: {
       type: String,

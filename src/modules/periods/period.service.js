@@ -126,8 +126,41 @@ const validatePeriodBody = (body = {}, isUpdate = false) => {
     const d = Number(body.paymentDeadlineDays);
     if (!Number.isInteger(d) || d < 1 || d > 30) errors.push({ field: 'paymentDeadlineDays', message: 'Hạn nộp phí từ 1 đến 30 ngày' });
   }
+  const allowed = Array.isArray(body.allowedFaculties) ? body.allowedFaculties.map((s) => String(s).trim()).filter(Boolean) : [];
+  const excluded = Array.isArray(body.excludedFaculties) ? body.excludedFaculties.map((s) => String(s).trim()).filter(Boolean) : [];
+  if (allowed.length && excluded.length) {
+    const conflict = excluded.find((ex) => allowed.some((al) => normalize(al) === normalize(ex)));
+    if (conflict) {
+      errors.push({
+        field: 'excludedFaculties',
+        message: `Khoa/Ngành "${conflict}" không thể nằm đồng thời ở cả danh sách tiếp nhận và loại trừ`,
+      });
+    }
+  }
   return errors;
 };
+
+const cohortsOverlap = (a, b) => a === 'all' || b === 'all' || a === b;
+const datesOverlap = (s1, e1, s2, e2) => String(s1) <= String(e2) && String(s2) <= String(e1);
+
+async function assertNoOpenOverlap({ campus = 'cs1', targetCohort = 'all', startDate, endDate, status }, exceptId = null) {
+  if (status !== 'open') return;
+  const openPeriods = await RegistrationPeriod.find({
+    status: 'open',
+    campus,
+    ...(exceptId ? { _id: { $ne: exceptId } } : {}),
+  }).lean();
+  const conflict = openPeriods.find(
+    (other) => cohortsOverlap(targetCohort, other.targetCohort) && datesOverlap(startDate, endDate, other.startDate, other.endDate)
+  );
+  if (conflict) {
+    fail(
+      409,
+      'PERIOD_OVERLAP',
+      `Khung ngày (${startDate} → ${endDate}) chồng lấn với đợt đang mở "${conflict.name}" (${conflict.code}) cùng đối tượng sinh viên`
+    );
+  }
+}
 
 async function statsByPeriod(periodIds) {
   if (!periodIds.length) return new Map();
@@ -189,19 +222,23 @@ async function create(body = {}) {
   if (await RegistrationPeriod.exists({ code })) {
     fail(409, 'DUPLICATE_ENTRY', `Mã đợt ${code} đã tồn tại`, { errors: [{ field: 'code', message: `Mã đợt ${code} đã tồn tại` }] });
   }
+  const campus = body.campus || 'cs1';
+  const targetCohort = body.targetCohort || 'all';
+  const status = body.status || 'upcoming';
+  await assertNoOpenOverlap({ campus, targetCohort, startDate: body.startDate, endDate: body.endDate, status });
   const p = await RegistrationPeriod.create({
     code,
     name: String(body.name).trim(),
     academicYearStart: Number(body.academicYearStart),
-    campus: body.campus || 'cs1',
-    targetCohort: body.targetCohort || 'all',
+    campus,
+    targetCohort,
     allowedFaculties: Array.isArray(body.allowedFaculties) ? body.allowedFaculties.map((s) => String(s).trim()).filter(Boolean) : [],
     excludedFaculties: Array.isArray(body.excludedFaculties) ? body.excludedFaculties.map((s) => String(s).trim()).filter(Boolean) : [],
     allowedTerms: body.allowedTerms,
     startDate: body.startDate,
     endDate: body.endDate,
     paymentDeadlineDays: Number(body.paymentDeadlineDays) || 7,
-    status: body.status || 'upcoming',
+    status,
     description: String(body.description || '').trim(),
   });
   return { data: periodView(p.toObject()), message: `Đã tạo đợt đăng ký ${p.name}`, status: 201 };
@@ -213,6 +250,16 @@ async function update(id, body = {}) {
   const next = { ...p.toObject(), ...body };
   const errors = validatePeriodBody(next, true);
   if (errors.length) fieldErrors(errors);
+  await assertNoOpenOverlap(
+    {
+      campus: next.campus || 'cs1',
+      targetCohort: next.targetCohort || 'all',
+      startDate: next.startDate,
+      endDate: next.endDate,
+      status: next.status,
+    },
+    p._id
+  );
   if (body.name !== undefined) p.name = String(body.name).trim();
   if (body.academicYearStart !== undefined) p.academicYearStart = Number(body.academicYearStart);
   if (body.campus !== undefined) p.campus = body.campus;
@@ -231,8 +278,21 @@ async function update(id, body = {}) {
 
 async function setStatus(id, { status } = {}) {
   if (!PERIOD_STATUS.includes(status)) fieldErrors([{ field: 'status', message: 'Trạng thái phải là upcoming, open hoặc closed' }]);
-  const p = isObjectId(id) ? await RegistrationPeriod.findByIdAndUpdate(id, { $set: { status } }, { returnDocument: 'after' }).lean() : null;
-  if (!p) fail(404, 'NOT_FOUND', 'Không tìm thấy đợt đăng ký');
+  const existing = isObjectId(id) ? await RegistrationPeriod.findById(id).lean() : null;
+  if (!existing) fail(404, 'NOT_FOUND', 'Không tìm thấy đợt đăng ký');
+  if (status === 'open') {
+    await assertNoOpenOverlap(
+      {
+        campus: existing.campus || 'cs1',
+        targetCohort: existing.targetCohort || 'all',
+        startDate: existing.startDate,
+        endDate: existing.endDate,
+        status: 'open',
+      },
+      existing._id
+    );
+  }
+  const p = await RegistrationPeriod.findByIdAndUpdate(id, { $set: { status } }, { returnDocument: 'after' }).lean();
   return { data: periodView(p), message: `Đã chuyển trạng thái đợt sang ${status}` };
 }
 
