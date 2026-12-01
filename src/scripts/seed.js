@@ -24,6 +24,7 @@ const Invoice = require('../modules/fees/invoice.model');
 const Payment = require('../modules/payments/payment.model');
 const Request = require('../modules/requests/request.model');
 const Notification = require('../modules/notifications/notification.model');
+const AuditLog = require('../modules/audit/audit.model');
 
 const { ROOM_PRICES_2026, TERM_MONTHS } = require('../shared/constants/enums');
 const { today, addDays, addMonths, addMonthsToMonth, localMonth } = require('../core/utils/dates');
@@ -80,7 +81,7 @@ async function seed() {
   console.log(`[SEED] Kết nối ${mongoose.connection.name} — xóa dữ liệu cũ`);
   await mongoose.connection.dropDatabase();
   await Promise.all(
-    [User, Student, Building, Room, RegistrationPeriod, Contract, UtilityReading, Invoice, Payment, Request, Notification].map((m) =>
+    [User, Student, Building, Room, RegistrationPeriod, Contract, UtilityReading, Invoice, Payment, Request, Notification, AuditLog].map((m) =>
       m.syncIndexes()
     )
   );
@@ -223,7 +224,7 @@ async function seed() {
       ...extra,
     });
 
-  await makeUser('admin@dorm.local', 'Admin@123', 'admin', 'Nguyễn Văn Quản Trị');
+  const adminUser = await makeUser('admin@dorm.local', 'Admin@123', 'admin', 'Nguyễn Văn Quản Trị');
   const managerUser = await makeUser('manager@dorm.local', 'Manager@123', 'manager', MANAGER_NAME);
   const staffUser = await makeUser('staff@dorm.local', 'Staff@123', 'staff', STAFF_NAME);
   await makeUser('staff2@dorm.local', 'Staff@123', 'staff', 'Đỗ Minh Tuấn', null, { isActive: false });
@@ -755,6 +756,109 @@ async function seed() {
     },
   ]);
 
+  // ================================================================ 11. Nhật ký kiểm toán mẫu (AuditLog — cho Admin giám sát)
+  const nowMs = Date.now();
+  await AuditLog.insertMany([
+    {
+      actorId: adminUser._id,
+      actorName: adminUser.fullName,
+      actorEmail: adminUser.email,
+      actorRole: 'admin',
+      module: 'user',
+      action: 'USER_LOCK',
+      severity: 'critical',
+      targetType: 'User',
+      targetLabel: 'staff2@dorm.local',
+      summary: 'Khóa tài khoản Đỗ Minh Tuấn (staff2@dorm.local) và thu hồi toàn bộ phiên đăng nhập',
+      metadata: { role: 'staff', isActive: false },
+      createdAt: new Date(nowMs - 1000 * 60 * 180),
+    },
+    {
+      actorId: adminUser._id,
+      actorName: adminUser.fullName,
+      actorEmail: adminUser.email,
+      actorRole: 'admin',
+      module: 'user',
+      action: 'USER_CREATE',
+      severity: 'info',
+      targetType: 'User',
+      targetLabel: 'doimk@dorm.local',
+      summary: 'Tạo tài khoản mới Phạm Văn Mới Vào (doimk@dorm.local) vai trò staff (buộc đổi mật khẩu lần đầu)',
+      metadata: { role: 'staff', mustChangePassword: true },
+      createdAt: new Date(nowMs - 1000 * 60 * 140),
+    },
+    {
+      actorId: managerUser._id,
+      actorName: MANAGER_NAME,
+      actorEmail: managerUser.email,
+      actorRole: 'manager',
+      module: 'period',
+      action: 'PERIOD_STATUS',
+      severity: 'warning',
+      targetType: 'Period',
+      targetLabel: `DOT-${YEAR_STR}-CS1-TSV`,
+      summary: `Mở cổng tiếp nhận đợt đăng ký Tân sinh viên Cơ sở 1 (DOT-${YEAR_STR}-CS1-TSV)`,
+      metadata: { prevStatus: 'upcoming', status: 'open', campus: 'cs1' },
+      createdAt: new Date(nowMs - 1000 * 60 * 110),
+    },
+    {
+      actorId: managerUser._id,
+      actorName: MANAGER_NAME,
+      actorEmail: managerUser.email,
+      actorRole: 'manager',
+      module: 'room',
+      action: 'ROOM_UPDATE',
+      severity: 'info',
+      targetType: 'Room',
+      targetLabel: 'A14-101',
+      summary: 'Xác nhận cấu hình phòng A14-101 (Chất lượng cao, 3 chỗ, 930.000đ/SV/tháng)',
+      metadata: { roomTier: 'high_quality', capacity: 3, pricePerMonth: 930000 },
+      createdAt: new Date(nowMs - 1000 * 60 * 90),
+    },
+    {
+      actorId: null,
+      actorName: 'Hệ thống tự động',
+      actorEmail: null,
+      actorRole: 'system',
+      module: 'payment',
+      action: 'PAYMENT_VIETQR_WEBHOOK',
+      severity: 'info',
+      targetType: 'Payment',
+      targetLabel: `PAY-${YEAR_STR}-0001`,
+      summary: 'Ghi nhận thanh toán VietQR tự động 6.080.000đ cho hóa đơn đầu kỳ phòng A14-101 và kích hoạt hợp đồng',
+      metadata: { method: 'vietqr', amount: 6080000, contractActivated: true },
+      createdAt: new Date(nowMs - 1000 * 60 * 65),
+    },
+    {
+      actorId: staffUser._id,
+      actorName: STAFF_NAME,
+      actorEmail: staffUser.email,
+      actorRole: 'staff',
+      module: 'contract',
+      action: 'CONTRACT_CHECKIN',
+      severity: 'info',
+      targetType: 'Contract',
+      targetLabel: `HD-${YEAR_STR}-0001`,
+      summary: `Quét QR Check-in bàn giao phòng A14-101 cho hợp đồng HD-${YEAR_STR}-0001`,
+      metadata: { room: 'A14-101' },
+      createdAt: new Date(nowMs - 1000 * 60 * 45),
+    },
+    {
+      actorId: staffUser._id,
+      actorName: STAFF_NAME,
+      actorEmail: staffUser.email,
+      actorRole: 'staff',
+      module: 'contract',
+      action: 'CONTRACT_REFUND_DEPOSIT',
+      severity: 'critical',
+      targetType: 'Contract',
+      targetLabel: `REF-${YEAR_STR}-0001`,
+      summary: 'Quyết toán hoàn cọc 500.000đ (khấu trừ 0đ — tài sản nguyên vẹn) cho sinh viên cựu nội trú 2024600041',
+      metadata: { depositAmount: 500000, deductionAmount: 0, refundAmount: 500000, method: 'cash' },
+      createdAt: new Date(nowMs - 1000 * 60 * 20),
+    },
+  ]);
+
   const counts = await Promise.all([
     User.countDocuments(),
     Student.countDocuments(),
@@ -767,10 +871,11 @@ async function seed() {
     Payment.countDocuments(),
     Request.countDocuments(),
     Notification.countDocuments(),
+    AuditLog.countDocuments(),
   ]);
 
   console.log(
-    `[SEED] ✅ HaUI - DMS Cơ sở 1 sẵn sàng: ${counts[0]} users · ${counts[1]} SV · ${counts[2]} tòa (A14, A15) · ${counts[3]} phòng (16 CLC / 24 TC) · ${counts[4]} đợt ĐK · ${counts[5]} hợp đồng · ${counts[6]} điện nước · ${counts[7]} hóa đơn · ${counts[8]} phiếu thu/chi · ${counts[9]} yêu cầu · ${counts[10]} thông báo`
+    `[SEED] ✅ HaUI - DMS Cơ sở 1 sẵn sàng: ${counts[0]} users · ${counts[1]} SV · ${counts[2]} tòa (A14, A15) · ${counts[3]} phòng (16 CLC / 24 TC) · ${counts[4]} đợt ĐK · ${counts[5]} hợp đồng · ${counts[6]} điện nước · ${counts[7]} hóa đơn · ${counts[8]} phiếu thu/chi · ${counts[9]} yêu cầu · ${counts[10]} thông báo · ${counts[11]} audit logs`
   );
   console.log('[SEED] Tài khoản: admin@dorm.local / Admin@123 | manager@dorm.local / Manager@123 | staff@dorm.local / Staff@123 | sv001..sv006@dorm.local / Student@123');
   await mongoose.disconnect();

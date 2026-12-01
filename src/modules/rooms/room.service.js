@@ -6,6 +6,7 @@ const Building = require('./building.model');
 const Room = require('./room.model');
 const Contract = require('../contracts/contract.model');
 const Student = require('../students/student.model');
+const { logAudit } = require('../audit/audit.service');
 const { fail, fieldErrors, paginate, matches, isObjectId } = require('../../core/utils/http');
 const { CAMPUSES, CAMPUS_INFO, ROOM_TIERS, ROOM_CAPACITY, ROOM_PRICES_2026 } = require('../../shared/constants/enums');
 const { byId } = require('../../shared/views');
@@ -101,7 +102,7 @@ async function listBuildings(q = {}) {
   return { data: list.map((b) => buildingView(b, rooms)) };
 }
 
-async function createBuilding(body = {}) {
+async function createBuilding(body = {}, actor = null) {
   const campus = String(body.campus || 'cs1').trim().toLowerCase();
   const code = String(body.code || '').trim().toUpperCase();
   const name = String(body.name || '').trim();
@@ -127,10 +128,21 @@ async function createBuilding(body = {}) {
     description: String(body.description || '').trim(),
     isActive: true,
   });
+  await logAudit({
+    actor,
+    module: 'room',
+    action: 'BUILDING_CREATE',
+    severity: 'info',
+    targetType: 'Building',
+    targetId: b._id,
+    targetLabel: `${b.code} · ${b.name}`,
+    summary: `Thêm tòa nhà mới ${b.name} (${b.code})`,
+    metadata: { campus: b.campus, totalFloors: b.totalFloors },
+  });
   return { data: buildingView(b.toObject()), message: `Đã thêm tòa nhà ${name}`, status: 201 };
 }
 
-async function updateBuilding(id, body = {}) {
+async function updateBuilding(id, body = {}, actor = null) {
   const b = isObjectId(id) ? await Building.findById(id) : null;
   if (!b) fail(404, 'NOT_FOUND', 'Không tìm thấy tòa nhà');
   if (body.name !== undefined && !String(body.name).trim()) fieldErrors([{ field: 'name', message: 'Nhập tên tòa nhà' }]);
@@ -157,6 +169,17 @@ async function updateBuilding(id, body = {}) {
   if (body.description !== undefined) b.description = String(body.description).trim();
   if (typeof body.isActive === 'boolean') b.isActive = body.isActive;
   await b.save();
+  await logAudit({
+    actor,
+    module: 'room',
+    action: 'BUILDING_UPDATE',
+    severity: body.isActive === false ? 'warning' : 'info',
+    targetType: 'Building',
+    targetId: b._id,
+    targetLabel: `${b.code} · ${b.name}`,
+    summary: `Cập nhật tòa nhà ${b.name} (${b.code})`,
+    metadata: { isActive: b.isActive, totalFloors: b.totalFloors },
+  });
   const message =
     body.isActive === false
       ? 'Đã ngừng hoạt động tòa nhà'
@@ -247,7 +270,7 @@ async function getRoom(id) {
   return { data: { ...roomView(r, b, 0), occupants } };
 }
 
-async function createRoom(body = {}) {
+async function createRoom(body = {}, actor = null) {
   const b = isObjectId(body.buildingId) ? await Building.findById(body.buildingId).lean() : null;
   const roomTier = body.roomTier || 'standard';
   const capacity = Number(body.capacity);
@@ -280,10 +303,21 @@ async function createRoom(body = {}) {
     depositAmount,
     status: 'active',
   });
+  await logAudit({
+    actor,
+    module: 'room',
+    action: 'ROOM_CREATE',
+    severity: 'info',
+    targetType: 'Room',
+    targetId: r._id,
+    targetLabel: `${b.code}-${roomNumber}`,
+    summary: `Tạo phòng mới ${b.code}-${roomNumber} (${roomTier}, ${capacity} chỗ, ${pricePerMonth.toLocaleString('vi-VN')}đ/th)`,
+    metadata: { roomTier, capacity, pricePerMonth, depositAmount },
+  });
   return { data: roomView(r.toObject(), b), message: `Đã tạo phòng ${b.code}-${roomNumber} (${capacity} chỗ)`, status: 201 };
 }
 
-async function updateRoom(id, body = {}) {
+async function updateRoom(id, body = {}, actor = null) {
   const r = isObjectId(id) ? await Room.findById(id) : null;
   if (!r) fail(404, 'NOT_FOUND', 'Không tìm thấy phòng');
   const current = r.toObject();
@@ -337,6 +371,17 @@ async function updateRoom(id, body = {}) {
   if (body.status) r.status = body.status;
   await r.save();
   const b = await Building.findById(r.buildingId).lean();
+  await logAudit({
+    actor,
+    module: 'room',
+    action: 'ROOM_UPDATE',
+    severity: r.status === 'maintenance' ? 'warning' : 'info',
+    targetType: 'Room',
+    targetId: r._id,
+    targetLabel: `${b?.code || ''}-${r.roomNumber}`,
+    summary: `Cập nhật cấu hình phòng ${b?.code || ''}-${r.roomNumber} (${r.roomTier}, ${r.capacity} chỗ, ${r.status})`,
+    metadata: { roomTier: r.roomTier, capacity: r.capacity, pricePerMonth: r.pricePerMonth, depositAmount: r.depositAmount, status: r.status },
+  });
   return { data: roomView(r.toObject(), b), message: 'Cập nhật phòng thành công' };
 }
 

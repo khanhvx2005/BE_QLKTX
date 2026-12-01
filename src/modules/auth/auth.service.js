@@ -6,6 +6,7 @@
 const User = require('./user.model');
 const Student = require('../students/student.model');
 const notificationService = require('../notifications/notification.service');
+const { logAudit } = require('../audit/audit.service');
 const { generateToken } = require('../../core/utils/jwt');
 const { fail, fieldErrors } = require('../../core/utils/http');
 
@@ -105,6 +106,17 @@ async function changePassword(userId, body = {}) {
   user.tokenVersion = (user.tokenVersion ?? 0) + 1;
   await user.save();
   const payload = userPayload(user);
+  await logAudit({
+    actor: payload,
+    module: 'auth',
+    action: 'AUTH_CHANGE_PASSWORD',
+    severity: 'warning',
+    targetType: 'User',
+    targetId: user._id,
+    targetLabel: user.email,
+    summary: `${user.fullName} đã đổi mật khẩu và thu hồi toàn bộ phiên cũ`,
+    metadata: { tokenVersion: user.tokenVersion },
+  });
   return {
     data: {
       token: generateToken({ id: payload.id, role: payload.role, tv: user.tokenVersion }),

@@ -13,12 +13,12 @@ const viewer = [authenticate, authorize('manager', 'staff')];
 const managerOnly = [authenticate, authorize('manager')];
 
 router.get('/buildings', ...viewer, respond((req) => service.listBuildings(req.query)));
-router.post('/buildings', ...managerOnly, respond((req) => service.createBuilding(req.body)));
-router.put('/buildings/:id', ...managerOnly, respond((req) => service.updateBuilding(req.params.id, req.body)));
+router.post('/buildings', ...managerOnly, respond((req) => service.createBuilding(req.body, req.user)));
+router.put('/buildings/:id', ...managerOnly, respond((req) => service.updateBuilding(req.params.id, req.body, req.user)));
 
 router.get('/rooms', ...viewer, respond((req) => service.listRooms(req.query)));
 router.get('/rooms/:id', ...viewer, respond((req) => service.getRoom(req.params.id)));
-router.post('/rooms', ...managerOnly, respond((req) => service.createRoom(req.body)));
-router.put('/rooms/:id', ...managerOnly, respond((req) => service.updateRoom(req.params.id, req.body)));
+router.post('/rooms', ...managerOnly, respond((req) => service.createRoom(req.body, req.user)));
+router.put('/rooms/:id', ...managerOnly, respond((req) => service.updateRoom(req.params.id, req.body, req.user)));
 
 module.exports = router;

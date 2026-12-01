@@ -17,6 +17,7 @@ const Building = require('../rooms/building.model');
 const Student = require('../students/student.model');
 const contractService = require('../contracts/contract.service');
 const notificationService = require('../notifications/notification.service');
+const { logAudit } = require('../audit/audit.service');
 const { REQUEST_TYPE, REPAIR_CATEGORY } = require('../../shared/constants/enums');
 const { fail, fieldErrors, paginate, matches, isObjectId } = require('../../core/utils/http');
 const { createWithCode, yearPrefix } = require('../../core/utils/code-generator');
@@ -395,6 +396,26 @@ async function updateStatus(id, body = {}, actor) {
       refId: doc._id,
     })
     .catch(() => {});
+
+  await logAudit({
+    actor,
+    module: 'request',
+    action: doc.type === 'transfer' && nextStatus === 'completed' ? 'REQUEST_TRANSFER_APPROVED' : 'REQUEST_UPDATE_STATUS',
+    severity: doc.type === 'transfer' && nextStatus === 'completed' ? 'critical' : nextStatus === 'rejected' ? 'warning' : 'info',
+    targetType: 'Request',
+    targetId: doc._id,
+    targetLabel: doc.requestCode,
+    summary: transferInfoText
+      ? `Phê duyệt chuyển phòng phiếu ${doc.requestCode}.${transferInfoText}`
+      : `Cập nhật phiếu ${doc.requestCode} (${TYPE_LABEL[doc.type]}) sang ${STATUS_LABEL[nextStatus]}`,
+    metadata: {
+      requestCode: doc.requestCode,
+      type: doc.type,
+      prevStatus: doc.status,
+      status: nextStatus,
+      handlerNote: handlerNote || null,
+    },
+  });
 
   const [view] = await requestViews([updated]);
   return {

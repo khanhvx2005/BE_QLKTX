@@ -3,7 +3,7 @@
 
 Kho mã nguồn Backend RESTful API của đề tài **Xây dựng hệ thống web Quản lý Ký túc xá Đại học Công nghiệp Hà Nội (`HaUI - DMS`)**, bám sát quy định thực tế của **Trung tâm Hỗ trợ sinh viên HaUI — Ký túc xá Cơ sở 1 (Cầu Diễn)** năm học **2026–2027** (`https://ssc.haui.edu.vn`).
 
-- **Kiến trúc:** Modular Monolith gọn nhẹ (**11 thư mục phân hệ · 11 Collections MongoDB · 4 vai trò RBAC**), không yêu cầu Redis, BullMQ hay Socket.io.
+- **Kiến trúc:** Modular Monolith gọn nhẹ (**12 thư mục phân hệ · 12 Collections MongoDB · 4 vai trò RBAC**), không yêu cầu Redis, BullMQ hay Socket.io.
 - **Phạm vi KTX Cơ sở 1 (`cs1`):** Ngõ 296 / Số 298 Đường Cầu Diễn, Phường Tây Tựu, TP. Hà Nội — **2 tòa nhà `A14` & `A15`**, tổng **40 phòng** (>30m² khép kín, 5 tầng × 4 phòng/tầng), phân bổ **40% Chất lượng cao (16 phòng)** và **60% Tiêu chuẩn (24 phòng)**.
 - **Quản lý sức chứa cấp Phòng & Giới tính phòng động:** Theo dõi bằng `capacity` và `occupiedCount` nguyên tử (không theo dõi giường lẻ); phòng trống (`gender = null`) tự nhận giới tính của sinh viên đầu tiên và tự mở lại thành phòng Trống khi về `0` người.
 - **Luồng nghiệp vụ dịch vụ khép kín:**
@@ -74,7 +74,7 @@ Xem đầy đủ tại [.env.example](.env.example). Các nhóm biến chính:
 ### Cổng Cán bộ (`portal: 'admin'`)
 | Vai trò | Email đăng nhập | Mật khẩu | Phạm vi & Kịch bản kiểm thử |
 |---|---|---|---|
-| **Quản trị hệ thống (`admin`)** | `admin@dorm.local` | `Admin@123` | Chỉ quản trị tài khoản người dùng (tách biệt khỏi nghiệp vụ KTX và doanh thu) |
+| **Quản trị hệ thống (`admin`)** | `admin@dorm.local` | `Admin@123` | Quản trị tài khoản, **thu hồi phiên đăng nhập bắt buộc (`tokenVersion`)** và tra cứu **Nhật ký kiểm toán (`audit_logs`)** — tách biệt khỏi nghiệp vụ KTX & doanh thu |
 | **Trưởng ban QLKTX (`manager`)** | `manager@dorm.local` | `Manager@123` | Mở đợt đăng ký, cấu hình Tòa/Phòng, duyệt chuyển phòng 2A, **độc quyền xem Báo cáo Doanh thu** |
 | **Cán bộ quản sinh (`staff`)** | `staff@dorm.local` | `Staff@123` | Vận hành hằng ngày: SV, QR Check-in, thanh lý, hoàn cọc, điện nước, thu tiền, báo hỏng, bảng tin |
 | **Cán bộ bị khóa (`staff`)** | `staff2@dorm.local` | `Staff@123` | Kiểm thử chặn đăng nhập `403 ACCOUNT_LOCKED` |
@@ -103,22 +103,23 @@ BE_QLKTX/
 │   ├── server.js                 # Kết nối MongoDB & Graceful Shutdown
 │   ├── core/                     # config, email, errors, logger, middlewares (JWT + RBAC), utils
 │   ├── shared/                   # constants/enums.js (bảng giá CS1 2026–2027), views.js (DTO + bộ lọc nợ/cư trú)
-│   ├── modules/                  # 11 thư mục phân hệ nghiệp vụ độc lập
-│   │   ├── auth/                 # Xác thực (/api/auth) & Quản trị tài khoản (/api/users)
-│   │   ├── students/             # Hồ sơ SV, kiểm tra khóa theo MSSV, Import Excel (/api/students)
-│   │   ├── rooms/                # Tòa nhà A14/A15 & Phòng cấp Phòng (/api/buildings, /api/rooms)
-│   │   ├── periods/              # Đợt đăng ký & phân luồng khóa/ngành (/api/periods)
+│   ├── modules/                  # 12 thư mục phân hệ nghiệp vụ độc lập
+│   │   ├── auth/                 # Xác thực JWT + tokenVersion (/api/auth) & Quản trị tài khoản + Thu hồi phiên (/api/users)
+│   │   ├── audit/                # Nhật ký kiểm toán hệ thống append-only chỉ Admin (/api/audit-logs)
+│   │   ├── students/             # Hồ sơ SV, kích hoạt/vô hiệu hóa, trích xuất khóa theo MSSV, Import Excel (/api/students)
+│   │   ├── rooms/                # Tòa nhà A14/A15 & Phòng cấp Phòng + khóa cấu hình khi có người ở (/api/buildings, /api/rooms)
+│   │   ├── periods/              # Đợt đăng ký, phân luồng khóa/ngành & chặn trùng đợt (/api/periods)
 │   │   ├── contracts/            # Cổng công khai (/api/public), đăng ký tự động, QR Check-in, thanh lý, hoàn cọc (/api/contracts)
-│   │   ├── fees/                 # Bảng ghi điện nước nối tiếp chỉ số (3A) & Hóa đơn (/api/utility-readings, /api/invoices)
+│   │   ├── fees/                 # Bảng ghi điện nước nối tiếp chỉ số theo mốc Check-in (3A) & Hóa đơn (/api/utility-readings, /api/invoices)
 │   │   ├── payments/             # Thu tiền mặt, Webhook VietQR tự động + Simulator, Phiếu chi hoàn cọc (/api/payments)
 │   │   ├── requests/             # Phiếu Báo hỏng / Chuyển phòng cùng hạng (2A) / Trả phòng (/api/requests)
 │   │   ├── notifications/        # Bảng tin KTX ưu tiên 3 mức & Chuông thông báo SV (/api/notifications)
 │   │   ├── portal/               # Cổng tự phục vụ SV (/api/portal)
 │   │   └── dashboard/            # Thống kê CS1 & Báo cáo Doanh thu tách cọc chỉ Manager (/api/dashboard)
 │   └── scripts/
-│       ├── seed.js               # Nạp dữ liệu mẫu KTX Cơ sở 1 (40 phòng, 110 SV, 12 tài khoản)
+│       ├── seed.js               # Nạp dữ liệu mẫu KTX Cơ sở 1 (40 phòng, 110 SV, 12 tài khoản, 7 bản ghi audit)
 │       ├── test-db.js            # Kiểm tra kết nối MongoDB
-│       └── test-haui-dms.js      # Bộ kiểm thử tích hợp RESTful API (11 nhóm test tự động)
+│       └── test-haui-dms.js      # Bộ kiểm thử tích hợp RESTful API (13 nhóm test tự động)
 ├── .env.example
 └── package.json
 ```

@@ -92,9 +92,12 @@ app.use('/api/requests', require('./modules/requests/request.routes'));
 // M9: Bảng tin KTX & Thông báo
 app.use('/api/notifications', require('./modules/notifications/notification.routes'));
 
-// M10: Cổng Dịch vụ Sinh viên & Dashboard 3 Cơ sở
+// M10: Cổng Dịch vụ Sinh viên & Dashboard Cơ sở 1
 app.use('/api/portal', require('./modules/portal/portal.routes'));
 app.use('/api/dashboard', require('./modules/dashboard/dashboard.routes'));
+
+// M11: Nhật ký kiểm toán hệ thống (chỉ Admin)
+app.use('/api/audit-logs', require('./modules/audit/audit.routes'));
 
 // 6. 404 Not Found
 app.use((req, res, next) => {

@@ -495,6 +495,30 @@ async function run() {
     assert.equal((await call('/auth/me', { token: tokD })).code, 'TOKEN_REVOKED', 'Token đang đăng nhập phải bị thu hồi ngay khi Admin đặt lại mật khẩu');
     ok('Đợt 2: kích hoạt lại SV + đồng bộ email 2 chiều + khóa sửa phòng đang ở (2A) + chặn trùng đợt + thu hồi JWT tokenVersion (3A)');
 
+    // ---------------------------------------------------------------- 12. Nhật ký kiểm toán (Audit Log) & Thu hồi phiên cưỡng bức (chỉ Admin)
+    assert.equal((await call('/audit-logs', { token: manager })).status, 403, 'Manager không được xem Audit Log');
+    assert.equal((await call('/audit-logs', { token: staff })).status, 403, 'Staff không được xem Audit Log');
+    assert.equal((await call('/audit-logs', { token: sv001 })).status, 403, 'Student không được xem Audit Log');
+
+    const staffUserRow = (await call('/users?search=staff@dorm.local', { token: admin })).data.items[0];
+    assert.ok(staffUserRow, 'Phải tìm thấy tài khoản staff@dorm.local');
+    assert.equal((await call(`/users/${staffUserRow.id}/revoke-sessions`, { method: 'POST', token: manager })).status, 403);
+    const staffTmpTok = await login('staff@dorm.local', 'Staff@123', 'admin');
+    assert.equal((await call('/auth/me', { token: staffTmpTok })).status, 200);
+    assert.equal((await call(`/users/${staffUserRow.id}/revoke-sessions`, { method: 'POST', token: admin })).status, 200);
+    assert.equal((await call('/auth/me', { token: staffTmpTok })).code, 'TOKEN_REVOKED', 'Thu hồi phiên cưỡng bức phải hủy ngay token hiện hành của tài khoản');
+
+    const auditAll = await call('/audit-logs?limit=50', { token: admin });
+    assert.equal(auditAll.status, 200);
+    assert.ok(auditAll.data.summary.total > 0 && auditAll.data.summary.securityCount > 0, 'Audit Log phải có tổng hợp sự kiện và sự kiện bảo mật');
+    const revokeLogs = (await call('/audit-logs?module=user&search=USER_REVOKE_SESSIONS', { token: admin })).data.items;
+    assert.ok(revokeLogs.some((r) => r.action === 'USER_REVOKE_SESSIONS' && r.targetLabel === 'staff@dorm.local'), 'Phải ghi nhận bản ghi USER_REVOKE_SESSIONS');
+    const contractLogs = (await call('/audit-logs?module=contract&limit=50', { token: admin })).data.items;
+    assert.ok(contractLogs.some((r) => r.action === 'CONTRACT_TERMINATE') && contractLogs.some((r) => r.action === 'CONTRACT_REFUND_DEPOSIT'), 'Phải ghi nhận thanh lý và hoàn cọc');
+    const reqLogs = (await call('/audit-logs?module=request&limit=50', { token: admin })).data.items;
+    assert.ok(reqLogs.some((r) => r.action === 'REQUEST_TRANSFER_APPROVED'), 'Phải ghi nhận phê duyệt chuyển phòng');
+    ok('Nhật ký kiểm toán (/api/audit-logs chỉ Admin) + Thu hồi phiên cưỡng bức (revoke-sessions)');
+
     console.log(`\n🎉 Toàn bộ ${passed} nhóm kiểm thử HaUI - DMS (Cơ sở 1 · Auto-Approve · VietQR Sandbox) ĐẠT 100%!`);
   } finally {
     server.close();

@@ -20,6 +20,7 @@ const Payment = require('../payments/payment.model');
 const Request = require('../requests/request.model');
 const periodService = require('../periods/period.service');
 const notificationService = require('../notifications/notification.service');
+const { logAudit } = require('../audit/audit.service');
 const { pickStudent, studentErrors } = require('../students/student.rules');
 const { fail, fieldErrors, paginate, matches, isObjectId } = require('../../core/utils/http');
 const { createWithCode, yearPrefix } = require('../../core/utils/code-generator');
@@ -856,6 +857,18 @@ async function cancelPendingPayment(id, body = {}, actor) {
     })
     .catch(() => {});
 
+  await logAudit({
+    actor,
+    module: 'contract',
+    action: 'CONTRACT_CANCEL',
+    severity: 'warning',
+    targetType: 'Contract',
+    targetId: c._id,
+    targetLabel: c.contractCode,
+    summary: `Hủy giữ chỗ hợp đồng ${c.contractCode} (${reason})`,
+    metadata: { contractCode: c.contractCode, reason },
+  });
+
   return { data: await viewOne(updated), message: `Đã hủy giữ chỗ ${c.contractCode} và giải phóng chỗ trống` };
 }
 
@@ -903,6 +916,18 @@ async function checkinQr(body = {}, actor) {
       refId: c._id,
     })
     .catch(() => {});
+
+  await logAudit({
+    actor,
+    module: 'contract',
+    action: 'CONTRACT_CHECKIN',
+    severity: 'info',
+    targetType: 'Contract',
+    targetId: c._id,
+    targetLabel: c.contractCode,
+    summary: `Quét QR Check-in bàn giao phòng cho hợp đồng ${c.contractCode}`,
+    metadata: { contractCode: c.contractCode, checkinCode: code },
+  });
 
   return { data: await viewOne(updated), message: `Check-in nhận phòng thành công cho hợp đồng ${c.contractCode}` };
 }
@@ -967,6 +992,18 @@ async function terminate(id, actor = null) {
     })
     .catch(() => {});
 
+  await logAudit({
+    actor,
+    module: 'contract',
+    action: 'CONTRACT_TERMINATE',
+    severity: 'critical',
+    targetType: 'Contract',
+    targetId: c._id,
+    targetLabel: c.contractCode,
+    summary: `Thanh lý hợp đồng ${c.contractCode} và giải phóng chỗ trống`,
+    metadata: { contractCode: c.contractCode, terminatedAt: updated.terminatedAt },
+  });
+
   return { data: { contract: await viewOne(updated) }, message: `Đã thanh lý hợp đồng ${c.contractCode}` };
 }
 
@@ -1029,6 +1066,26 @@ async function refundDeposit(id, body = {}, actor) {
       refId: c._id,
     })
     .catch(() => {});
+
+  await logAudit({
+    actor,
+    module: 'contract',
+    action: 'CONTRACT_REFUND_DEPOSIT',
+    severity: 'critical',
+    targetType: 'Contract',
+    targetId: c._id,
+    targetLabel: refundPayment?.paymentCode || c.contractCode,
+    summary: `Quyết toán hoàn cọc ${refundAmount.toLocaleString('vi-VN')}đ cho HĐ ${c.contractCode} (khấu trừ ${deductionAmount.toLocaleString('vi-VN')}đ)`,
+    metadata: {
+      contractCode: c.contractCode,
+      refundPaymentCode: refundPayment?.paymentCode ?? null,
+      depositAmount: c.depositAmount,
+      deductionAmount,
+      refundAmount,
+      method: body.method === 'vietqr' ? 'vietqr' : 'cash',
+      reason,
+    },
+  });
 
   return {
     data: {

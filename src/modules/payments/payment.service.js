@@ -13,6 +13,7 @@ const Payment = require('./payment.model');
 const Contract = require('../contracts/contract.model');
 const contractService = require('../contracts/contract.service');
 const notificationService = require('../notifications/notification.service');
+const { logAudit } = require('../audit/audit.service');
 const config = require('../../core/config');
 const { fail, fieldErrors, paginate, matches, isObjectId } = require('../../core/utils/http');
 const { createWithCode, yearPrefix } = require('../../core/utils/code-generator');
@@ -112,6 +113,26 @@ async function settleInvoice(inv, { method, payerStudentId, transactionCode = nu
       })
       .catch(() => {});
   }
+
+  await logAudit({
+    actor,
+    module: 'payment',
+    action: !actor ? 'PAYMENT_VIETQR_WEBHOOK' : method === 'cash' ? 'PAYMENT_CASH' : 'PAYMENT_VIETQR_CONFIRM',
+    severity: 'info',
+    targetType: 'Payment',
+    targetId: payment._id,
+    targetLabel: `${payment.paymentCode} · ${updated.invoiceCode}`,
+    summary: `Ghi nhận thu ${updated.amount.toLocaleString('vi-VN')}đ (${method === 'vietqr' ? 'VietQR' : 'Tiền mặt'}) cho hóa đơn ${updated.invoiceCode}`,
+    metadata: {
+      paymentCode: payment.paymentCode,
+      invoiceCode: updated.invoiceCode,
+      invoiceType: updated.type,
+      amount: updated.amount,
+      method,
+      transactionCode,
+      contractActivated: Boolean(activatedContract),
+    },
+  });
 
   const ctx = await loadCtx({
     roomIds: [updated.roomId],

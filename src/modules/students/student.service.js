@@ -6,6 +6,7 @@ const Student = require('./student.model');
 const User = require('../auth/user.model');
 const Contract = require('../contracts/contract.model');
 const Invoice = require('../fees/invoice.model');
+const { logAudit } = require('../audit/audit.service');
 const { pickStudent, studentErrors } = require('./student.rules');
 const { fail, fieldErrors, paginate, matches } = require('../../core/utils/http');
 const { loadCtx, contractView, invoiceView, debtsOf, idOf } = require('../../shared/views');
@@ -121,7 +122,7 @@ async function update(id, body = {}) {
   return { data: await listItem(await Student.findById(s._id).lean()), message: 'Cập nhật thành công' };
 }
 
-async function importMany({ rows } = {}) {
+async function importMany({ rows } = {}, actor = null) {
   if (!Array.isArray(rows) || !rows.length) fail(400, 'VALIDATION_ERROR', 'File không có dòng dữ liệu nào');
   if (rows.length > 1000) fail(400, 'VALIDATION_ERROR', 'Mỗi lần nhập tối đa 1000 dòng');
   const errors = [];
@@ -144,13 +145,25 @@ async function importMany({ rows } = {}) {
     successCount += 1;
   }
   errors.sort((a, b) => a.row - b.row);
+  if (successCount > 0) {
+    await logAudit({
+      actor,
+      module: 'student',
+      action: 'STUDENT_IMPORT',
+      severity: 'info',
+      targetType: 'Student',
+      targetLabel: `Excel (${successCount} SV)`,
+      summary: `Nhập danh mục ${successCount} sinh viên từ Excel (${errors.length} dòng lỗi)`,
+      metadata: { successCount, errorCount: errors.length },
+    });
+  }
   return {
     data: { successCount, errorCount: errors.length, errors },
     message: errors.length ? `Đã nhập ${successCount} sinh viên, ${errors.length} dòng lỗi` : `Đã nhập ${successCount} sinh viên`,
   };
 }
 
-async function deactivate(id) {
+async function deactivate(id, actor = null) {
   const s = await findStudent(id);
   if (await Contract.exists({ studentId: s._id, status: { $in: ['pending', 'pending_payment', 'active'] } })) {
     fail(422, 'STUDENT_HAS_ACTIVE_CONTRACT', 'Sinh viên đang có hợp đồng hiệu lực hoặc đang giữ chỗ, không thể vô hiệu hóa');
@@ -161,16 +174,38 @@ async function deactivate(id) {
   if (((await debtsOf([s._id])).get(idOf(s)) ?? 0) > 0) fail(422, 'STUDENT_HAS_DEBT', 'Sinh viên còn công nợ chưa thanh toán');
   await Student.updateOne({ _id: s._id }, { $set: { status: 'inactive' } });
   await User.updateOne({ studentId: s._id }, { $set: { isActive: false }, $inc: { tokenVersion: 1 } });
+  await logAudit({
+    actor,
+    module: 'student',
+    action: 'STUDENT_DEACTIVATE',
+    severity: 'warning',
+    targetType: 'Student',
+    targetId: s._id,
+    targetLabel: `${s.studentCode} · ${s.fullName}`,
+    summary: `Vô hiệu hóa hồ sơ và khóa tài khoản sinh viên ${s.fullName} (${s.studentCode})`,
+    metadata: { studentCode: s.studentCode },
+  });
   return { data: await listItem(await Student.findById(s._id).lean()), message: 'Đã vô hiệu hóa hồ sơ và khóa tài khoản đăng nhập của sinh viên' };
 }
 
-async function activate(id) {
+async function activate(id, actor = null) {
   const s = await findStudent(id);
   if (s.status === 'active') {
     fail(422, 'STUDENT_ALREADY_ACTIVE', 'Hồ sơ sinh viên này đang ở trạng thái hoạt động');
   }
   await Student.updateOne({ _id: s._id }, { $set: { status: 'active' } });
   await User.updateOne({ studentId: s._id }, { $set: { isActive: true } });
+  await logAudit({
+    actor,
+    module: 'student',
+    action: 'STUDENT_ACTIVATE',
+    severity: 'info',
+    targetType: 'Student',
+    targetId: s._id,
+    targetLabel: `${s.studentCode} · ${s.fullName}`,
+    summary: `Kích hoạt lại hồ sơ và mở khóa tài khoản sinh viên ${s.fullName} (${s.studentCode})`,
+    metadata: { studentCode: s.studentCode },
+  });
   return { data: await listItem(await Student.findById(s._id).lean()), message: 'Đã kích hoạt lại hồ sơ và mở khóa tài khoản đăng nhập của sinh viên' };
 }
 

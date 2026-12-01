@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const User = require('./user.model');
 const Student = require('../students/student.model');
+const { logAudit } = require('../audit/audit.service');
 const { fail, fieldErrors, paginate, matches } = require('../../core/utils/http');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -73,7 +74,7 @@ async function list(q = {}) {
   return { data: paginate(rows, q, { summary }) };
 }
 
-async function create(body = {}) {
+async function create(body = {}, actor = null) {
   const email = String(body.email || '').trim().toLowerCase();
   const fullName = String(body.fullName || '').trim();
   const errors = [];
@@ -93,11 +94,24 @@ async function create(body = {}) {
     passwordHash: await User.hashPassword(temporaryPassword),
     mustChangePassword: true,
   });
+  await logAudit({
+    actor,
+    module: 'user',
+    action: 'USER_CREATE',
+    severity: 'info',
+    targetType: 'User',
+    targetId: user._id,
+    targetLabel: user.email,
+    summary: `Tạo tài khoản mới ${user.fullName} (${user.email}) vai trò ${user.role}`,
+    metadata: { role: user.role, email: user.email },
+  });
   return { data: { user: userView(user), temporaryPassword }, message: 'Đã tạo tài khoản', status: 201 };
 }
 
 async function update(id, body = {}, actor) {
   const u = await findUser(id);
+  const prevEmail = u.email;
+  const prevRole = u.role;
   const email = body.email !== undefined ? String(body.email).trim().toLowerCase() : u.email;
   const role = body.role ?? u.role;
   const errors = [];
@@ -123,6 +137,17 @@ async function update(id, body = {}, actor) {
   if (emailChanged && u.role === 'student' && u.studentId) {
     await Student.updateOne({ _id: u.studentId }, { $set: { email } });
   }
+  await logAudit({
+    actor,
+    module: 'user',
+    action: 'USER_UPDATE',
+    severity: prevRole !== u.role ? 'warning' : 'info',
+    targetType: 'User',
+    targetId: u._id,
+    targetLabel: u.email,
+    summary: `Cập nhật tài khoản ${u.fullName} (${u.email})`,
+    metadata: { prevEmail, email: u.email, prevRole, role: u.role },
+  });
   return { data: await viewOf(u), message: 'Cập nhật tài khoản thành công' };
 }
 
@@ -146,7 +171,42 @@ async function setStatus(id, { isActive } = {}, actor) {
   u.isActive = isActive;
   if (!isActive) u.tokenVersion = (u.tokenVersion ?? 0) + 1;
   await u.save();
+  await logAudit({
+    actor,
+    module: 'user',
+    action: isActive ? 'USER_UNLOCK' : 'USER_LOCK',
+    severity: isActive ? 'info' : 'critical',
+    targetType: 'User',
+    targetId: u._id,
+    targetLabel: u.email,
+    summary: `${isActive ? 'Mở khóa' : 'Khóa'} tài khoản ${u.fullName} (${u.email})`,
+    metadata: { role: u.role, isActive },
+  });
   return { data: await viewOf(u), message: isActive ? 'Đã mở khóa tài khoản' : 'Đã khóa tài khoản' };
+}
+
+async function revokeSessions(id, actor) {
+  const u = await findUser(id);
+  if (String(u._id) === actor.id) {
+    fail(422, 'CANNOT_MODIFY_SELF', 'Dùng chức năng Đăng xuất để kết thúc phiên làm việc của chính mình');
+  }
+  u.tokenVersion = (u.tokenVersion ?? 0) + 1;
+  await u.save();
+  await logAudit({
+    actor,
+    module: 'user',
+    action: 'USER_REVOKE_SESSIONS',
+    severity: 'critical',
+    targetType: 'User',
+    targetId: u._id,
+    targetLabel: u.email,
+    summary: `Thu hồi toàn bộ phiên đăng nhập của ${u.fullName} (${u.email})`,
+    metadata: { role: u.role, tokenVersion: u.tokenVersion },
+  });
+  return {
+    data: { id: String(u._id), tokenVersion: u.tokenVersion },
+    message: `Đã thu hồi toàn bộ phiên đăng nhập của ${u.fullName}`,
+  };
 }
 
 async function resetPassword(id, actor) {
@@ -160,7 +220,18 @@ async function resetPassword(id, actor) {
   u.mustChangePassword = true;
   u.tokenVersion = (u.tokenVersion ?? 0) + 1;
   await u.save();
+  await logAudit({
+    actor,
+    module: 'user',
+    action: 'USER_RESET_PASSWORD',
+    severity: 'critical',
+    targetType: 'User',
+    targetId: u._id,
+    targetLabel: u.email,
+    summary: `Đặt lại mật khẩu tạm và thu hồi phiên cũ cho ${u.fullName} (${u.email})`,
+    metadata: { role: u.role, tokenVersion: u.tokenVersion },
+  });
   return { data: { temporaryPassword, mustChangePassword: true }, message: 'Đã đặt lại mật khẩu' };
 }
 
-module.exports = { list, create, update, setStatus, resetPassword };
+module.exports = { list, create, update, setStatus, revokeSessions, resetPassword };

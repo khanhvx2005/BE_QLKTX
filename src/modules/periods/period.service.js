@@ -4,6 +4,7 @@
 
 const RegistrationPeriod = require('./registration-period.model');
 const Contract = require('../contracts/contract.model');
+const { logAudit } = require('../audit/audit.service');
 const { CAMPUS_SCOPE, CAMPUS_INFO, TARGET_COHORTS, CONTRACT_TERMS, PERIOD_STATUS } = require('../../shared/constants/enums');
 const { cohortFromStudentCode } = require('../students/student.rules');
 const { today, isDateString } = require('../../core/utils/dates');
@@ -215,7 +216,7 @@ async function listOpenPublic(q = {}) {
   return { data: rows };
 }
 
-async function create(body = {}) {
+async function create(body = {}, actor = null) {
   const errors = validatePeriodBody(body, false);
   if (errors.length) fieldErrors(errors);
   const code = String(body.code).trim().toUpperCase();
@@ -241,10 +242,21 @@ async function create(body = {}) {
     status,
     description: String(body.description || '').trim(),
   });
+  await logAudit({
+    actor,
+    module: 'period',
+    action: 'PERIOD_CREATE',
+    severity: 'info',
+    targetType: 'Period',
+    targetId: p._id,
+    targetLabel: p.code,
+    summary: `Tạo đợt đăng ký ${p.name} (${p.code})`,
+    metadata: { targetCohort: p.targetCohort, status: p.status, startDate: p.startDate, endDate: p.endDate },
+  });
   return { data: periodView(p.toObject()), message: `Đã tạo đợt đăng ký ${p.name}`, status: 201 };
 }
 
-async function update(id, body = {}) {
+async function update(id, body = {}, actor = null) {
   const p = isObjectId(id) ? await RegistrationPeriod.findById(id) : null;
   if (!p) fail(404, 'NOT_FOUND', 'Không tìm thấy đợt đăng ký');
   const next = { ...p.toObject(), ...body };
@@ -273,10 +285,21 @@ async function update(id, body = {}) {
   if (body.status !== undefined) p.status = body.status;
   if (body.description !== undefined) p.description = String(body.description).trim();
   await p.save();
+  await logAudit({
+    actor,
+    module: 'period',
+    action: 'PERIOD_UPDATE',
+    severity: 'info',
+    targetType: 'Period',
+    targetId: p._id,
+    targetLabel: p.code,
+    summary: `Cập nhật cấu hình đợt đăng ký ${p.name} (${p.code})`,
+    metadata: { status: p.status, startDate: p.startDate, endDate: p.endDate },
+  });
   return { data: periodView(p.toObject()), message: 'Cập nhật đợt đăng ký thành công' };
 }
 
-async function setStatus(id, { status } = {}) {
+async function setStatus(id, { status } = {}, actor = null) {
   if (!PERIOD_STATUS.includes(status)) fieldErrors([{ field: 'status', message: 'Trạng thái phải là upcoming, open hoặc closed' }]);
   const existing = isObjectId(id) ? await RegistrationPeriod.findById(id).lean() : null;
   if (!existing) fail(404, 'NOT_FOUND', 'Không tìm thấy đợt đăng ký');
@@ -293,6 +316,17 @@ async function setStatus(id, { status } = {}) {
     );
   }
   const p = await RegistrationPeriod.findByIdAndUpdate(id, { $set: { status } }, { returnDocument: 'after' }).lean();
+  await logAudit({
+    actor,
+    module: 'period',
+    action: 'PERIOD_STATUS',
+    severity: 'warning',
+    targetType: 'Period',
+    targetId: p._id,
+    targetLabel: p.code,
+    summary: `Chuyển trạng thái đợt ${p.code} từ ${existing.status} sang ${status}`,
+    metadata: { prevStatus: existing.status, status },
+  });
   return { data: periodView(p), message: `Đã chuyển trạng thái đợt sang ${status}` };
 }
 
